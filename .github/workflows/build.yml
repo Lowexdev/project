@@ -1,0 +1,101 @@
+name: Project APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  apk:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Baixar a base (MojoLauncher, LGPLv3)
+        run: |
+          git clone https://github.com/MojoLauncher/MojoLauncher.git src
+          cd src
+          git checkout a7593f3ce1bdd8a2d0c820b59f9c7ee2f2713fc7
+          git submodule update --init --recursive
+
+      - name: Transformar em Project (so 1.8.9, leve)
+        working-directory: src
+        run: |
+          cat > /tmp/patch.py <<'PY'
+          import pathlib, re
+
+          def sub(path, old, new):
+              p = pathlib.Path(path)
+              s = p.read_text(encoding="utf-8")
+              if old not in s:
+                  raise SystemExit(f"trecho nao encontrado em {path}: {old!r}")
+              p.write_text(s.replace(old, new), encoding="utf-8")
+
+          M = "app_mojo/src/main/"
+          J = M + "java/git/artdeell/mojo/"
+          G = "app_mojo/build.gradle"
+
+          # Pacote proprio, so arm64, APK release assinado com a chave de teste
+          sub(G, "git.artdeell.mjlaunch", "com.project.launcher")
+          sub(G, "multiDexEnabled false //important",
+              "multiDexEnabled false //important\n        ndk { abiFilters 'arm64-v8a' }")
+          sub(G, "    buildTypes {\n",
+              "    buildTypes {\n        release { signingConfig signingConfigs.customDebug }\n")
+          # Sem Java de outras arquiteturas e sem o componente do Java 17
+          sub(G, "from project.zipTree(downloadTarget)\n",
+              "from project.zipTree(downloadTarget)\n            exclude 'bin-arm.tar.xz', 'bin-x86.tar.xz', 'bin-x86_64.tar.xz'\n")
+          sub(G, 'registrar.onlineJarDependency cacioJarUrl, "caciocavallo17"', '// sem caciocavallo17')
+          sub(J + "tasks/AsyncAssetManager.java", 'tryUnpackComponent(ctx, "caciocavallo17", false);', "")
+
+          # So a 1.8.9
+          sub(J + "tasks/AsyncVersionList.java",
+              "return Tools.GLOBAL_GSON.fromJson(input, JVersionList.class);",
+              """JVersionList list = Tools.GLOBAL_GSON.fromJson(input, JVersionList.class);
+                      list.versions = java.util.Arrays.stream(list.versions)
+                              .filter(v -> "1.8.9".equals(v.id))
+                              .toArray(JVersionList.Version[]::new);
+                      list.latest.put("release", "1.8.9");
+                      list.latest.put("snapshot", "1.8.9");
+                      return list;""")
+          # Stream de arrays exige API 24
+          sub(G, "minSdkVersion 21", "minSdkVersion 24")
+          sub(J + "instances/Instances.java", '"1.12.2"', '"1.8.9"')
+          sub(J + "instances/Instances.java", "instance.versionId = Instance.VERSION_LATEST_RELEASE;", 'instance.versionId = "1.8.9";')
+          sub(M + "assets/launcher_profiles.json", '"1.7.10"', '"1.8.9"')
+
+          # Padroes para o Moto G04s
+          P = J + "prefs/LauncherPreferences.java"
+          sub(P, 'getInt("allocation", findBestRAMAllocation(ctx))', 'getInt("allocation", 1024)')
+          sub(P, 'getInt("resolutionRatio", findBestResolution(ctx, isDevicePowerful))', 'getInt("resolutionRatio", 75)')
+
+          # Nome
+          n = 0
+          for f in pathlib.Path(M + "res").glob("values*/strings.xml"):
+              s = f.read_text(encoding="utf-8")
+              t = re.sub(r"MJLauncher|Mojo ?Launcher", "Project", s)
+              n += s != t
+              f.write_text(t, encoding="utf-8")
+          if not n:
+              raise SystemExit("nome nao trocado")
+          print("patch ok,", n, "arquivos de texto renomeados")
+          PY
+          python3 /tmp/patch.py
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.5'
+
+      - name: Compilar APK
+        working-directory: src
+        run: |
+          gradle :app_mojo:assembleFullRelease
+          cp app_mojo/build/outputs/apk/full/release/*.apk ../Project-g04s.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Project-g04s
+          path: Project-g04s.apk
