@@ -77,6 +77,314 @@ jobs:
           if not n:
               raise SystemExit("nome nao trocado")
           print("patch ok,", n, "arquivos de texto renomeados")
+
+          # ===== Visual Project: deitado, escuro, roxo, animado =====
+          def put(path, text):
+              p = pathlib.Path(M + path)
+              p.parent.mkdir(parents=True, exist_ok=True)
+              p.write_text(text.strip() + "\n", encoding="utf-8")
+
+          ANDROID = 'xmlns:android="http://schemas.android.com/apk/res/android"'
+
+          def rect(color, radius, stroke=""):
+              return f'<shape {ANDROID}><solid android:color="{color}"/><corners android:radius="{radius}dp"/>{stroke}</shape>'
+
+          def ripple(inner):
+              return (f'<ripple {ANDROID} android:color="#66FFFFFF"><item>' +
+                      inner.replace(" " + ANDROID, "") + '</item></ripple>')
+
+          LINE = '<stroke android:width="1dp" android:color="#408B5CF6"/>'
+          put("res/drawable/project_card.xml", ripple(rect("#CC1C1433", 18, LINE)))
+          put("res/drawable/project_panel.xml", rect("#B3150F28", 26, LINE))
+          put("res/drawable/project_pill.xml", rect("#332F1F5C", 40, LINE))
+          put("res/drawable/button_flat.xml", ripple(rect("?attr/colorButtonNormal", 16)))
+          put("res/drawable/mine_button_background.xml", ripple(
+              f'<shape {ANDROID}><gradient android:startColor="#7C3AED" android:endColor="#C026D3" android:angle="0"/><corners android:radius="20dp"/></shape>'))
+
+          def icon(d, color="#C4B5FD"):
+              return (f'<vector {ANDROID} android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">'
+                      f'<path android:pathData="{d}" android:strokeColor="{color}" android:strokeWidth="2" '
+                      'android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/></vector>')
+
+          put("res/drawable/pj_wiki.xml", icon("M4,5 Q8,3 12,6 Q16,3 20,5 V19 Q16,17 12,20 Q8,17 4,19 Z M12,6 V20"))
+          put("res/drawable/pj_pad.xml", icon("M7,7 H17 C21,7 23,18 19,18 L16,15 H8 L5,18 C1,18 3,7 7,7 Z M8,9 V13 M6,11 H10 M16,11 H16.1"))
+          put("res/drawable/pj_jar.xml", icon("M8,5 L19,12 L8,19 Z"))
+          put("res/drawable/pj_log.xml", icon("M12,15 V4 M7,9 L12,4 L17,9 M5,14 V20 H19 V14"))
+          put("res/drawable/pj_dir.xml", icon("M3,6 H9 L11,8 H21 V19 H3 Z"))
+          put("res/drawable/project_icon.xml",
+              f'<vector {ANDROID} android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">'
+              '<path android:fillColor="#6D28D9" android:pathData="M24,0 H84 Q108,0 108,24 V84 Q108,108 84,108 H24 Q0,108 0,84 V24 Q0,0 24,0 Z"/>'
+              '<path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="12" android:strokeLineCap="round" '
+              'android:strokeLineJoin="round" android:pathData="M40,80 V30 H58 C80,30 80,60 58,60 H40"/></vector>')
+
+          # Cores e tema
+          C = M + "res/values/colors.xml"
+          for name, value in {"minebutton_color": "#A78BFA", "minebutton_secondary": "#241A3F",
+                              "background_app": "#0D0918", "background_overlay": "#3A2A5C",
+                              "background_status_bar": "#150E28", "background_bottom_bar": "#181030",
+                              "secondary_text": "#B7A8D9"}.items():
+              p = pathlib.Path(C)
+              s, n = re.subn(rf'(<color name="{name}">)[^<]*(</color>)', rf'\g<1>{value}\g<2>', p.read_text())
+              if not n:
+                  raise SystemExit("cor nao encontrada: " + name)
+              p.write_text(s)
+          S = M + "res/values/styles.xml"
+          sub(S, '<item name="dialogCornerRadius">0dp</item>',
+              '<item name="dialogCornerRadius">20dp</item>\n'
+              '        <item name="colorAccent">#A78BFA</item>\n'
+              '        <item name="colorPrimary">#7C3AED</item>\n'
+              '        <item name="colorButtonNormal">#2B1F4D</item>')
+
+          # Tela deitada e icone novo
+          X = M + "AndroidManifest.xml"
+          sub(X, 'android:name=".LauncherActivity"',
+              'android:name=".LauncherActivity"\n            android:screenOrientation="sensorLandscape"')
+          sub(X, 'android:name=".TestStorageActivity"',
+              'android:name=".TestStorageActivity"\n            android:screenOrientation="sensorLandscape"')
+          sub(X, '@mipmap/ic_launcher_round', '@drawable/project_icon')
+          sub(X, '@mipmap/ic_launcher', '@drawable/project_icon')
+
+          # Fundo animado
+          put("java/git/artdeell/mojo/ProjectBackground.java", """
+          package git.artdeell.mojo;
+
+          import android.content.Context;
+          import android.graphics.Canvas;
+          import android.graphics.Paint;
+          import android.graphics.RadialGradient;
+          import android.graphics.Shader;
+          import android.os.SystemClock;
+          import android.util.AttributeSet;
+          import android.view.View;
+
+          public class ProjectBackground extends View {
+              private final Paint mOrb = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Paint mDot = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final int[] mColors = {0x807C3AED, 0x66C026D3, 0x664F46E5};
+              private final RadialGradient[] mShaders = new RadialGradient[3];
+              private float mRadius;
+
+              public ProjectBackground(Context context, AttributeSet attrs) {
+                  super(context, attrs);
+              }
+
+              @Override
+              protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+                  mRadius = Math.max(1, Math.max(w, h) * 0.38f);
+                  for (int i = 0; i < 3; i++) {
+                      mShaders[i] = new RadialGradient(0, 0, mRadius, mColors[i], 0, Shader.TileMode.CLAMP);
+                  }
+              }
+
+              @Override
+              protected void onDraw(Canvas canvas) {
+                  int w = getWidth(), h = getHeight();
+                  float t = SystemClock.uptimeMillis() / 1000f;
+                  canvas.drawColor(0xFF0D0918);
+                  for (int i = 0; i < 3; i++) {
+                      float x = w * (0.15f + 0.35f * i) + (float) Math.sin(t * 0.3f + i * 2) * w * 0.14f;
+                      float y = h * 0.5f + (float) Math.cos(t * 0.23f + i * 3) * h * 0.42f;
+                      mOrb.setShader(mShaders[i]);
+                      canvas.save();
+                      canvas.translate(x, y);
+                      canvas.drawCircle(0, 0, mRadius, mOrb);
+                      canvas.restore();
+                  }
+                  float dp = getResources().getDisplayMetrics().density;
+                  mDot.setColor(0x66DDD6FE);
+                  for (int i = 0; i < 28; i++) {
+                      float x = (i * 137.5f % 100) / 100f * w + (float) Math.sin(t * 0.5f + i) * 8 * dp;
+                      float y = h - ((t * (6 + i % 5 * 3) * dp + i * 97 * dp) % (h + 1));
+                      canvas.drawCircle(x, y, (1 + i % 3) * dp * 0.8f, mDot);
+                  }
+                  postInvalidateDelayed(33);
+              }
+          }
+          """)
+
+          sub(M + "res/layout/activity_mojo_ui.xml", "    <com.kdt.mcgui.AccountSpinner",
+              """    <git.artdeell.mojo.ProjectBackground
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent" />
+
+              <com.kdt.mcgui.AccountSpinner""")
+
+          # Tela principal
+          def card(vid, text, ic):
+              return f"""
+                      <com.kdt.mcgui.LauncherMenuButton
+                          android:id="@+id/{vid}"
+                          android:layout_width="match_parent"
+                          android:layout_height="54dp"
+                          android:layout_marginBottom="8dp"
+                          android:background="@drawable/project_card"
+                          android:drawableStart="@drawable/{ic}"
+                          android:textAllCaps="false"
+                          android:textColor="#FFFFFF"
+                          android:text="{text}" />"""
+
+          cards = "".join([
+              card("custom_control_button", "@string/mcl_option_customcontrol", "pj_pad"),
+              card("open_files_button", "@string/mcl_button_open_directory", "pj_dir"),
+              card("install_jar_button", "@string/main_install_jar_file", "pj_jar"),
+              card("share_logs_button", "@string/main_share_logs", "pj_log"),
+              card("news_button", "@string/mcl_tab_wiki", "pj_wiki"),
+              card("social_media_button", "@string/mcl_button_social_media", "ic_social_media"),
+          ])
+
+          put("res/layout/fragment_launcher.xml", f"""
+          <LinearLayout {ANDROID}
+              xmlns:app="http://schemas.android.com/apk/res-auto"
+              android:id="@+id/fragment_menu_main"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="horizontal"
+              android:padding="12dp">
+
+              <ScrollView
+                  android:layout_width="0dp"
+                  android:layout_height="match_parent"
+                  android:layout_weight="1.3"
+                  android:scrollbars="none">
+
+                  <LinearLayout
+                      android:id="@+id/project_menu"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:orientation="vertical">{cards}
+                  </LinearLayout>
+              </ScrollView>
+
+              <ScrollView
+                  android:id="@+id/project_panel"
+                  android:layout_width="0dp"
+                  android:layout_height="match_parent"
+                  android:layout_marginStart="12dp"
+                  android:layout_weight="1"
+                  android:background="@drawable/project_panel"
+                  android:fillViewport="true"
+                  android:scrollbars="none">
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:gravity="center"
+                      android:orientation="vertical"
+                      android:padding="14dp">
+
+                      <ImageView
+                          android:id="@+id/project_logo"
+                          android:layout_width="72dp"
+                          android:layout_height="72dp"
+                          android:contentDescription="@string/app_short_name"
+                          android:src="@drawable/project_icon" />
+
+                      <TextView
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:layout_marginTop="6dp"
+                          android:letterSpacing="0.2"
+                          android:text="PROJECT"
+                          android:textColor="#FFFFFF"
+                          android:textSize="24sp"
+                          android:textStyle="bold" />
+
+                      <TextView
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:layout_marginVertical="6dp"
+                          android:background="@drawable/project_pill"
+                          android:paddingHorizontal="14dp"
+                          android:paddingVertical="3dp"
+                          android:text="Minecraft 1.8.9"
+                          android:textColor="#DDD6FE"
+                          android:textSize="12sp" />
+
+                      <LinearLayout
+                          android:layout_width="match_parent"
+                          android:layout_height="48dp"
+                          android:background="@drawable/project_card"
+                          android:orientation="horizontal">
+
+                          <com.kdt.mcgui.mcVersionSpinner
+                              android:id="@+id/mc_version_spinner"
+                              android:layout_width="0dp"
+                              android:layout_height="match_parent"
+                              android:layout_weight="1"
+                              android:background="@android:color/transparent"
+                              android:drawableEnd="@drawable/spinner_arrow"
+                              app:drawableEndPadding="1dp"
+                              app:drawableEndSize="12dp"
+                              app:drawableStartIntegerScaling="true"
+                              app:drawableStartSize="32dp" />
+
+                          <ImageButton
+                              android:id="@+id/edit_profile_button"
+                              android:layout_width="48dp"
+                              android:layout_height="match_parent"
+                              android:background="?android:attr/selectableItemBackgroundBorderless"
+                              android:contentDescription="@null"
+                              android:padding="10dp"
+                              android:scaleType="fitCenter"
+                              android:src="@drawable/ic_px_edit" />
+                      </LinearLayout>
+
+                      <com.kdt.mcgui.MineButton
+                          android:id="@+id/play_button"
+                          android:layout_width="match_parent"
+                          android:layout_height="56dp"
+                          android:layout_marginTop="10dp"
+                          android:text="@string/main_play"
+                          android:textAllCaps="true"
+                          android:textColor="#FFFFFF" />
+                  </LinearLayout>
+              </ScrollView>
+          </LinearLayout>
+          """)
+          pathlib.Path(M + "res/layout-land/fragment_launcher.xml").unlink()
+
+          B = M + "java/com/kdt/mcgui/LauncherMenuButton.java"
+          sub(B, "R.dimen._22sdp", "R.dimen._12sdp")
+          sub(B, "R.dimen._30sdp", "R.dimen._20sdp")
+          sub(J + "../../../com/kdt/mcgui/mcVersionSpinner.java",
+              "new PopupWindow(mListView, MATCH_PARENT,", "new PopupWindow(mListView, getWidth(),")
+
+          # Animacoes
+          F = J + "fragments/MainMenuFragment.java"
+          sub(F, "mVersionSpinner = view.findViewById(R.id.mc_version_spinner);\n",
+              """mVersionSpinner = view.findViewById(R.id.mc_version_spinner);
+                  animateIn(view);
+          """)
+          sub(F, "    private void openGameDirectory(Context context) {",
+              """    private void animateIn(View view) {
+                  float dp = getResources().getDisplayMetrics().density;
+                  android.view.ViewGroup menu = view.findViewById(R.id.project_menu);
+                  for (int i = 0; i < menu.getChildCount(); i++) {
+                      View item = menu.getChildAt(i);
+                      item.setAlpha(0f);
+                      item.setTranslationX(-60 * dp);
+                      item.animate().alpha(1f).translationX(0f).setStartDelay(60L * i).setDuration(350)
+                              .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+                  }
+                  View panel = view.findViewById(R.id.project_panel);
+                  panel.setAlpha(0f);
+                  panel.setScaleX(0.9f);
+                  panel.setScaleY(0.9f);
+                  panel.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(450)
+                          .setInterpolator(new android.view.animation.OvershootInterpolator()).start();
+
+                  android.view.animation.ScaleAnimation pulse = new android.view.animation.ScaleAnimation(
+                          1f, 1.08f, 1f, 1.08f,
+                          android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f,
+                          android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f);
+                  pulse.setDuration(1400);
+                  pulse.setRepeatMode(android.view.animation.Animation.REVERSE);
+                  pulse.setRepeatCount(android.view.animation.Animation.INFINITE);
+                  view.findViewById(R.id.project_logo).startAnimation(pulse);
+              }
+
+              private void openGameDirectory(Context context) {""")
+          print("visual ok")
           PY
           python3 /tmp/patch.py
 
